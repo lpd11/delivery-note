@@ -149,26 +149,32 @@ body.bill-voided .btn-print{display:none;}
 body.bill-voided .size-hint{background:#fdf1ee;border-color:#f0cdc4;color:#C7503F;}
 
 /* ==========================================================================
-   A5 แนวนอน = บิลย่อเตี้ยลงพอดี "ครึ่งบน" ของ A4 แนวตั้ง (ไม่ต้องหมุนกระดาษ)
-   ตัดตามเส้นประแนวนอนได้ใบเล็ก A5 แนวนอน — ใช้ทั้งพรีวิวจอ + พิมพ์
+   A5 แนวตั้ง (148.5 x 210mm) — พรีวิวตั้งตรง ตอนพิมพ์หมุน 90° ลงครึ่งบนของ A4 แนวตั้ง
+   ผู้ใช้ใส่กระดาษตามปกติ ตัดกลางแผ่นรอยเดียว ขอบขวาของบิล = เส้นตัด
    ========================================================================== */
+.paper-body{display:flex;flex-direction:column;flex:none;transform-origin:0 0;}
 body.size-a5 .paper{
-  height:148.5mm;min-height:148.5mm;   /* ครึ่งบนของ A4 (297/2) */
-  padding:8mm 10mm;overflow:hidden;
-  border-bottom:1.5px dashed #8aa0a5;   /* เส้นตัด */
+  width:148.5mm;height:210mm;min-height:0;
+  padding:9mm 8mm;overflow:hidden;
+  border-right:1.5px dashed #8aa0a5;   /* เส้นตัด */
 }
-body.size-a5 .biz .logo{width:56px;height:56px;}
+body.size-a5 .doc-head{gap:10px;}
+body.size-a5 .biz{gap:10px;}
+body.size-a5 .biz .logo{width:58px;height:58px;}
 body.size-a5 .biz h1{font-size:22px;}
-body.size-a5 .doc-title{font-size:19px;padding:5px 13px;}
-body.size-a5 .rule{margin:8px 0 8px;}
-body.size-a5 .party-block{margin-bottom:8px;}
-body.size-a5 .party{margin-bottom:3px;}
-body.size-a5 table.doc-table thead th{height:28px;}
-body.size-a5 table.doc-table tbody td{height:24px;padding:3px 10px;}
-body.size-a5 .totrow td{padding:6px 10px;}
-body.size-a5 .signs{margin-top:12px;}
-body.size-a5 .sign .line{height:26px;}
-body.size-a5 .foot-note{margin-top:8px;}
+body.size-a5 .biz .tag,body.size-a5 .biz .tel{font-size:13px;}
+body.size-a5 .doc-meta{min-width:0;}
+body.size-a5 .doc-title{font-size:18px;padding:5px 12px;white-space:nowrap;}
+body.size-a5 .doc-meta dl{margin-top:10px;}
+body.size-a5 .rule{margin:12px 0 10px;}
+body.size-a5 table.doc-table thead th{height:32px;padding:0 6px;}
+body.size-a5 table.doc-table tbody td{height:31px;padding:4px 8px;}
+body.size-a5 .c-no{width:9%;}
+body.size-a5 .totrow td{padding:8px;font-size:15px;}
+body.size-a5 .totrow .tot-words{font-size:13px;}
+body.size-a5 .signs{gap:20px;margin-top:22px;}
+body.size-a5 .sign{width:47%;}
+body.size-a5 .foot-note{margin-top:16px;}
 
 @media print{
   .doc-stage{background:#fff;padding:0;min-height:auto;overflow:visible;}
@@ -176,6 +182,11 @@ body.size-a5 .foot-note{margin-top:8px;}
   .loading-overlay{display:none!important;}
   /* ตอนพิมพ์ยกเลิกการย่อ (fitPaper) กลับเป็น A4 เต็ม (ขนาดกระดาษกำหนดที่ #page-style) */
   .paper{box-shadow:none;width:210mm;min-height:auto;padding:12mm 10mm;border-radius:0;margin:0 auto;zoom:1!important;}
-  /* A5: บิลอยู่ครึ่งบนของ A4 แนวตั้ง ชิดขอบบน (ตัดที่เส้น 148.5mm) */
-  body.size-a5 .paper{margin:0!important;padding:8mm 10mm;}
+  /* A5: หมุนตามเข็ม 90° ให้เต็มครึ่งบนของ A4 (กว้าง 210 x สูง 148.5mm) */
+  body{margin:0;}
+  body.size-a5 .paper{
+    position:absolute;top:0;left:0;margin:0;
+    width:148.5mm;height:210mm;padding:9mm 8mm;
+    transform-origin:0 0;transform:translateX(210mm) rotate(90deg);
+  }
 }

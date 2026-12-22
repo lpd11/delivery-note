@@ -49,11 +49,68 @@ function invalidateBillsCache() {
 }
 
 // ==========================================
+// PIN — กรอกครั้งเดียวต่อเครื่อง เก็บ key ไว้แนบทุกคำขอ
+// ==========================================
+const _KEY_STORE = 'bk_api_key';
+let _pinPrompt = null; // หลายคำขอพร้อมกันใช้หน้ากรอก PIN เดียวกัน
+
+function askPin() {
+  if (!_pinPrompt) _pinPrompt = _showPinDialog().finally(() => { _pinPrompt = null; });
+  return _pinPrompt;
+}
+
+/** สไตล์ใส่ในตัว เพราะ print.html ไม่ได้โหลด style.css */
+function _showPinDialog() {
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.className = 'pin-overlay';
+    box.style.cssText = 'position:fixed;inset:0;z-index:400;background:#EAF5F1;display:flex;align-items:center;justify-content:center;padding:20px;font-family:Sarabun,"Leelawadee UI","Noto Sans Thai",Tahoma,sans-serif;color:#173B41';
+    box.innerHTML = `
+      <form style="background:#fff;border:1px solid #CFE4DE;border-radius:14px;padding:24px 20px;width:100%;max-width:320px;text-align:center">
+        <label for="pin-input" style="display:block;font-size:18px;font-weight:700">ใส่ PIN ร้าน</label>
+        <p style="margin:4px 0 14px;font-size:14px;color:#5E7A80">ใส่ครั้งเดียว เครื่องนี้จะจำไว้ให้</p>
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="6" autocomplete="off" style="box-sizing:border-box;width:100%;font-size:26px;letter-spacing:10px;text-align:center;padding:10px;border:1.5px solid #CFE4DE;border-radius:10px">
+        <p role="alert" style="min-height:22px;margin:8px 0;font-size:14px;color:#C7503F"></p>
+        <button type="submit" style="width:100%;border:0;border-radius:12px;padding:13px;font:inherit;font-size:16px;font-weight:700;background:#1B6B78;color:#fff">เข้าใช้งาน</button>
+      </form>`;
+    document.body.appendChild(box);
+    const input = box.querySelector('input'), msg = box.querySelector('[role=alert]'), btn = box.querySelector('button');
+    input.focus();
+    box.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = input.value.trim();
+      if (!/^[0-9]{6}$/.test(pin)) { msg.textContent = 'PIN เป็นตัวเลข 6 หลัก'; return; }
+      btn.disabled = true; msg.textContent = 'กำลังตรวจสอบ...';
+      try {
+        const res = await _send({ action: 'login', pin }, 'POST');
+        localStorage.setItem(_KEY_STORE, res.key);
+        box.remove();
+        resolve();
+      } catch (err) {
+        msg.textContent = /PIN/.test(err.message) ? err.message.replace(/^Error: /, '') : 'เชื่อมต่อไม่สำเร็จ ลองอีกครั้ง';
+        btn.disabled = false; input.select();
+      }
+    });
+  });
+}
+
+// ==========================================
 // CORE REQUEST
 // ==========================================
 async function apiRequest(action, method = 'GET', silent = false) {
   if (isMockMode) return await mockApiRequest(action, method);
+  for (;;) {
+    try {
+      return await _send({ ...action, key: localStorage.getItem(_KEY_STORE) || '' }, method);
+    } catch (err) {
+      // ถูกปฏิเสธก่อนทำงานใด ๆ → ส่งซ้ำหลังใส่ PIN ได้ปลอดภัย แม้เป็น POST
+      if (!/AUTH_REQUIRED/.test(err.message)) throw err;
+      await askPin();
+    }
+  }
+}
 
+async function _send(action, method) {
   let url = API_URL;
   const options = {
     method,
@@ -85,6 +142,7 @@ async function apiRequest(action, method = 'GET', silent = false) {
       return json.data;
     } catch (err) {
       lastErr = err;
+      if (/AUTH_REQUIRED/.test(err.message)) throw err;
       if (attempt < maxAttempts) {
         await new Promise(r => setTimeout(r, 700 * attempt)); // หน่วง 0.7s, 1.4s แล้วลองใหม่
       }
@@ -113,7 +171,10 @@ async function saveBill(data)        { return apiRequest({ action: 'saveBill', d
 async function updateBill(data)      { return apiRequest({ action: 'updateBill', data }, 'POST'); }
 async function voidBill(billId)      { return apiRequest({ action: 'voidBill', billId }, 'POST'); }
 async function unvoidBill(billId)    { return apiRequest({ action: 'unvoidBill', billId }, 'POST'); }
-async function deleteBill(billId)    { return apiRequest({ action: 'deleteBill', billId }, 'POST'); }
+async function changePin(pin) {
+  const res = await apiRequest({ action: 'changePin', pin }, 'POST');
+  if (res.key) localStorage.setItem(_KEY_STORE, res.key);
+}
 
 // ==========================================
 // MOCK DATABASE (localStorage)
@@ -307,11 +368,8 @@ async function mockApiRequest(action, method) {
       return { success: true, billId: action.billId };
     }
 
-    case 'deleteBill': {
-      set('mock_bills', get('mock_bills').filter(b => b.billId !== action.billId));
-      set('mock_bill_items', get('mock_bill_items').filter(i => i.billId !== action.billId));
-      return { success: true };
-    }
+    case 'changePin':
+      return {};
 
     default:
       throw new Error('Mock action not implemented: ' + name);

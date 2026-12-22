@@ -1,4 +1,4 @@
-const CACHE = 'baankuptan-v13';
+const CACHE = 'baankuptan-v14';
 const ASSETS = [
   '/delivery-note/',
   '/delivery-note/index.html',

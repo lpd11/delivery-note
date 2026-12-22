@@ -78,6 +78,7 @@ function renderList() {
           <div class="bc-amt">${formatCurrency(b.totalAmount)}</div>
         </div>
         <div class="bc-actions">
+          <button type="button" class="mini mini-copy" data-act="copy" data-id="${id}">📋 ออกซ้ำ</button>
           ${voided
             ? `<button type="button" class="mini" data-act="unvoid" data-id="${id}">↩️ กู้คืนบิล</button>`
             : `<button type="button" class="mini" data-act="edit" data-id="${id}">✏️ แก้ไข</button>
@@ -92,6 +93,7 @@ async function onListClick(e) {
   if (btn) {
     const billId = btn.dataset.id;
     if (btn.dataset.act === 'edit') { location.href = `index.html?billId=${encodeURIComponent(billId)}`; return; }
+    if (btn.dataset.act === 'copy') { location.href = `index.html?copyFrom=${encodeURIComponent(billId)}`; return; }
     if (btn.dataset.act === 'void') return void doVoid(billId, true);
     if (btn.dataset.act === 'unvoid') return void doVoid(billId, false);
     return;

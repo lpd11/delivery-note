@@ -18,6 +18,7 @@ const SS_ID = SpreadsheetApp.getActiveSpreadsheet().getId();
 function doGet(e) {
   return handle_(() => {
     const action = e.parameter.action;
+    requireKey_(e.parameter.key);
     switch (action) {
       case 'getSettings': return getSettings_();
       case 'getShops':    return getShops_();
@@ -32,18 +33,71 @@ function doGet(e) {
 function doPost(e) {
   return handle_(() => {
     const body = JSON.parse(e.postData.contents);
+    // ล็อกทั้งคำสั่งเขียน กันสองเครื่องบันทึกชนกัน (ฟังก์ชันข้างในห้ามขอ lock ซ้ำ)
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try { return route_(body); }
+    finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+  });
+}
+
+function route_(body) {
+    if (body.action === 'login') return login_(body.pin);
+    requireKey_(body.key);
     switch (body.action) {
+      case 'changePin':    return changePin_(body.pin);
       case 'saveSettings': return saveSettings_(body.data);
       case 'addShop':      return addShop_(body.data);
       case 'saveBill':     return saveBill_(body.data);
       case 'updateBill':   return updateBill_(body.data);
       case 'voidBill':     return voidBill_(body.billId);
       case 'unvoidBill':   return unvoidBill_(body.billId);
-      case 'deleteBill':   return deleteBill_(body.billId);
       default: throw new Error('Invalid POST action: ' + body.action);
     }
-  });
 }
+
+// ==========================================
+// PIN — กรอกครั้งเดียวต่อเครื่อง แล้วได้ key ไว้แนบทุกคำขอ
+// เก็บใน Script Properties: APP_PIN, APP_KEY (ห้ามเขียนค่าจริงลง repo เพราะเป็น public)
+// ==========================================
+const PIN_MAX_FAILS = 10;       // ผิดครบแล้วพักการกรอก PIN (เครื่องที่มี key แล้วใช้ต่อได้ปกติ)
+const PIN_LOCK_SECONDS = 900;
+
+function requireKey_(key) {
+  const real = PropertiesService.getScriptProperties().getProperty('APP_KEY');
+  if (!real || String(key || '') !== real) throw new Error('AUTH_REQUIRED');
+}
+
+function checkPinFormat_(pin) {
+  if (!/^[0-9]{6}$/.test(String(pin || ''))) throw new Error('PIN ต้องเป็นตัวเลข 6 หลัก');
+}
+
+/** ตั้ง PIN + ออก key ใหม่ (เครื่องอื่นต้องกรอก PIN ใหม่) */
+function setPin_(pin) {
+  checkPinFormat_(pin);
+  const key = Utilities.getUuid() + Utilities.getUuid();
+  PropertiesService.getScriptProperties().setProperties({ APP_PIN: String(pin), APP_KEY: key });
+  return { key: key };
+}
+
+function login_(pin) {
+  checkPinFormat_(pin);
+  const props = PropertiesService.getScriptProperties();
+  const real = props.getProperty('APP_PIN');
+  if (!real) return setPin_(pin);   // ยังไม่เคยตั้ง → ครั้งแรกคือการตั้ง PIN
+
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('PIN_FAILS')) || 0;
+  if (fails >= PIN_MAX_FAILS) throw new Error('กรอก PIN ผิดหลายครั้ง กรุณารอ 15 นาที');
+  if (String(pin) !== real) {
+    cache.put('PIN_FAILS', String(fails + 1), PIN_LOCK_SECONDS);
+    throw new Error('PIN ไม่ถูกต้อง');
+  }
+  cache.remove('PIN_FAILS');
+  return { key: props.getProperty('APP_KEY') };
+}
+
+function changePin_(pin) { return setPin_(pin); }
 
 function handle_(fn) {
   let result;
@@ -63,6 +117,20 @@ const HEADERS = {
   'Bills':     ['billId', 'docType', 'date', 'shopId', 'shopName', 'shopAddress', 'shopTaxId', 'totalAmount', 'itemCount', 'createdAt', 'status', 'voidedAt', 'updatedAt'],
   'BillItems': ['billId', 'lineNo', 'productName', 'qty', 'unitPrice', 'amount']
 };
+
+// คอลัมน์ที่เป็นตัวเลขแต่ต้องเก็บเป็นข้อความ ไม่งั้น Sheet ตัด 0 ตัวหน้าทิ้ง
+const TEXT_COLS = ['taxId', 'shopTaxId', 'phone'];
+
+function writeCell_(sh, rowNum, col, header, val) {
+  const cell = sh.getRange(rowNum, col);
+  if (TEXT_COLS.indexOf(header) !== -1) cell.setNumberFormat('@').setValue(String(val));
+  else cell.setValue(val);
+}
+
+/** อ่านเลขผู้เสียภาษี: แถวเก่าที่ถูกเก็บเป็นตัวเลขจะเติม 0 หน้าคืนให้ครบ 13 หลัก */
+function taxStr_(v) {
+  return typeof v === 'number' ? ('0000000000000' + v).slice(-13) : String(v || '');
+}
 
 function sheet_(name) {
   const ss = SpreadsheetApp.openById(SS_ID);
@@ -96,6 +164,10 @@ function appendByHeader_(sh, obj) {
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   const row = headers.map(h => (obj[h] !== undefined && obj[h] !== null) ? obj[h] : '');
   sh.appendRow(row);
+  const rowNum = sh.getLastRow();
+  headers.forEach((h, i) => {
+    if (row[i] !== '' && TEXT_COLS.indexOf(h) !== -1) writeCell_(sh, rowNum, i + 1, h, row[i]);
+  });
 }
 
 /** เขียนทับค่าในแถวเดิมโดยจับคู่ตาม header (ข้าม key ที่ไม่มีคอลัมน์) */
@@ -103,7 +175,7 @@ function setByHeader_(sh, rowNum, obj) {
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   Object.keys(obj).forEach(k => {
     const col = headers.indexOf(k) + 1;
-    if (col > 0) sh.getRange(rowNum, col).setValue(obj[k]);
+    if (col > 0) writeCell_(sh, rowNum, col, k, obj[k]);
   });
 }
 
@@ -141,8 +213,8 @@ function getSettings_() {
 function saveSettings_(data) {
   const sh = sheet_('Settings');
   const row = [data.storeName || 'บ้านกัปตัน', data.tagline || '', data.phone || '', data.logoBase64 || ''];
-  if (sh.getLastRow() < 2) sh.appendRow(row);
-  else sh.getRange(2, 1, 1, row.length).setValues([row]);
+  sh.getRange(2, HEADERS['Settings'].indexOf('phone') + 1).setNumberFormat('@');
+  sh.getRange(2, 1, 1, row.length).setValues([row]);
   return { success: true };
 }
 
@@ -150,7 +222,7 @@ function saveSettings_(data) {
 // SHOPS
 // ==========================================
 function getShops_() {
-  return rows_(sheet_('Shops')).map(r => ({ shopId: r.shopId, name: r.name, phone: r.phone, address: r.address, taxId: r.taxId }));
+  return rows_(sheet_('Shops')).map(r => ({ shopId: r.shopId, name: r.name, phone: r.phone, address: r.address, taxId: taxStr_(r.taxId) }));
 }
 
 /** หาร้านตามชื่อ: มีอยู่แล้ว → อัปเดต address/taxId/phone (เฉพาะที่ส่งมา); ไม่มี → สร้างใหม่ */
@@ -163,7 +235,7 @@ function upsertShop_(data) {
     const setIf = (key, val) => {
       if (val === undefined || val === null || val === '') return;
       const col = headers.indexOf(key) + 1;
-      if (col > 0) sh.getRange(existing._rowNum, col).setValue(val);
+      if (col > 0) writeCell_(sh, existing._rowNum, col, key, val);
     };
     setIf('address', data.address);
     setIf('taxId', data.taxId);
@@ -206,9 +278,7 @@ function upsertProducts_(items) {
 // BILLS
 // ==========================================
 function nextBillId_() {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
+    // doPost ถือ lock อยู่แล้ว
     const props = PropertiesService.getScriptProperties();
     const seq = (Number(props.getProperty('BILL_SEQ')) || 0) + 1;
     props.setProperty('BILL_SEQ', String(seq));
@@ -216,9 +286,6 @@ function nextBillId_() {
     const yy = String(now.getFullYear() + 543).slice(-2); // พ.ศ. 2 หลัก
     const mm = ('0' + (now.getMonth() + 1)).slice(-2);
     return yy + mm + '-' + ('00' + seq).slice(-3);
-  } finally {
-    lock.releaseLock();
-  }
 }
 
 function saveBill_(data) {
@@ -320,23 +387,12 @@ function getBill_(billId) {
   return {
     bill: {
       billId: bill.billId, docType: bill.docType, date: dateStr_(bill.date),
-      shopName: bill.shopName, shopAddress: bill.shopAddress || '', shopTaxId: bill.shopTaxId || '',
+      shopName: bill.shopName, shopAddress: bill.shopAddress || '', shopTaxId: taxStr_(bill.shopTaxId),
       totalAmount: Number(bill.totalAmount) || 0,
       status: bill.status === 'voided' ? 'voided' : 'active'
     },
     items: items
   };
-}
-
-function deleteBill_(billId) {
-  const bSheet = sheet_('Bills');
-  const b = rows_(bSheet).find(r => String(r.billId) === String(billId));
-  if (b) bSheet.deleteRow(b._rowNum);
-  const iSheet = sheet_('BillItems');
-  rows_(iSheet).filter(r => String(r.billId) === String(billId))
-    .sort((a, b) => b._rowNum - a._rowNum)
-    .forEach(r => iSheet.deleteRow(r._rowNum));
-  return { success: true };
 }
 
 // ==========================================

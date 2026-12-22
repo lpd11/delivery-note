@@ -18,6 +18,13 @@ async function init() {
   });
   document.getElementById('btn-save').addEventListener('click', save);
 
+  document.getElementById('btn-pin').addEventListener('click', savePin);
+  await loadSettings();
+}
+
+let settingsLoaded = false; // โหลดไม่สำเร็จห้ามบันทึก ไม่งั้นช่องว่างจะทับข้อมูลเดิม
+
+async function loadSettings() {
   showLoading('กำลังโหลดการตั้งค่า...');
   try {
     const s = await getSettings();
@@ -27,10 +34,12 @@ async function init() {
       document.getElementById('phone').value = s.phone || '';
       if (s.logoBase64) { logoBase64 = s.logoBase64; document.getElementById('logo-img').src = s.logoBase64; }
     }
+    settingsLoaded = true;
   } catch (e) {
     toast('โหลดการตั้งค่าไม่สำเร็จ', 'error');
   } finally {
     hideLoading();
+    document.getElementById('btn-save').textContent = settingsLoaded ? '💾 บันทึกการตั้งค่า' : '🔄 โหลดข้อมูลเดิมอีกครั้ง';
   }
 }
 
@@ -81,7 +90,24 @@ function encodeLogo(img) {
   return c.toDataURL('image/jpeg', 0.6);
 }
 
+async function savePin() {
+  const input = document.getElementById('new-pin');
+  const pin = input.value.trim();
+  if (!/^[0-9]{6}$/.test(pin)) { toast('PIN ต้องเป็นตัวเลข 6 หลัก', 'error'); return; }
+  showLoading('กำลังเปลี่ยน PIN...');
+  try {
+    await changePin(pin);
+    input.value = '';
+    toast('เปลี่ยน PIN แล้ว เครื่องอื่นต้องใส่ PIN ใหม่');
+  } catch (e) {
+    toast('เปลี่ยน PIN ไม่สำเร็จ: ' + e.message, 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
 async function save() {
+  if (!settingsLoaded) return loadSettings();
   const data = {
     storeName: document.getElementById('storeName').value.trim() || 'บ้านกัปตัน',
     tagline: document.getElementById('tagline').value.trim(),

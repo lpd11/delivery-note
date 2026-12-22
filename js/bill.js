@@ -30,7 +30,9 @@ async function init() {
   loadShopsAndProducts();
 
   const editId = getUrlParam('billId');
+  const copyId = getUrlParam('copyFrom');
   if (editId) await loadForEdit(editId);
+  else if (copyId) await loadForCopy(copyId);
   else addItemRow(); // แถวแรก
 }
 
@@ -47,14 +49,8 @@ async function loadForEdit(billId) {
     }
 
     editingBillId = bill.billId;
-    setDocType(bill.docType === 'receipt' ? 'receipt' : 'delivery');
-    document.getElementById('shop').value = bill.shopName || '';
+    fillForm(bill, items);
     document.getElementById('bill-date').value = bill.date || getTodayDateString();
-    document.getElementById('cust-address').value = bill.shopAddress || '';
-    document.getElementById('cust-taxid').value = bill.shopTaxId || '';
-
-    document.getElementById('items-container').innerHTML = '';
-    (items && items.length ? items : [null]).forEach(it => addItemRow(it || undefined));
 
     document.getElementById('edit-bill-no').textContent = bill.billId;
     document.getElementById('edit-banner').hidden = false;
@@ -66,6 +62,31 @@ async function loadForEdit(billId) {
   } finally {
     hideLoading();
   }
+}
+
+/** ออกบิลซ้ำ: คัดลอกร้าน+รายการจากบิลเดิม เป็นบิลใหม่วันที่วันนี้ (ได้เลขใหม่ตอนบันทึก) */
+async function loadForCopy(billId) {
+  showLoading('กำลังคัดลอกบิล...');
+  try {
+    const { bill, items } = await getBill(billId);
+    fillForm(bill, items);
+    toast(`คัดลอกจากบิล ${bill.billId} แล้ว ตรวจแล้วกดบันทึกได้เลย`);
+  } catch (e) {
+    toast('คัดลอกบิลไม่สำเร็จ: ' + e.message, 'error');
+    addItemRow();
+  } finally {
+    hideLoading();
+  }
+}
+
+/** เติมร้าน+รายการจากบิลเดิม (ไม่แตะวันที่) */
+function fillForm(bill, items) {
+  setDocType(bill.docType === 'receipt' ? 'receipt' : 'delivery');
+  document.getElementById('shop').value = bill.shopName || '';
+  document.getElementById('cust-address').value = bill.shopAddress || '';
+  document.getElementById('cust-taxid').value = bill.shopTaxId || '';
+  document.getElementById('items-container').innerHTML = '';
+  (items && items.length ? items : [null]).forEach(it => addItemRow(it || undefined));
 }
 
 /** ตั้งประเภทเอกสาร + ซิงก์ปุ่ม toggle และช่องเฉพาะใบเสร็จ */
@@ -180,7 +201,12 @@ async function saveCurrentBill() {
   const total = items.reduce((s, it) => s + it.amount, 0);
   // ที่อยู่/เลขภาษี เก็บเฉพาะใบเสร็จ
   const shopAddress = docType === 'receipt' ? document.getElementById('cust-address').value.trim() : '';
-  const shopTaxId = docType === 'receipt' ? document.getElementById('cust-taxid').value.trim() : '';
+  const shopTaxId = docType === 'receipt' ? document.getElementById('cust-taxid').value.replace(/[\s-]/g, '') : '';
+  if (shopTaxId && !/^[0-9]{13}$/.test(shopTaxId)
+    && !confirm(`เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก แต่กรอกไว้ ${shopTaxId.length} ตัว\n\nบันทึกทั้งแบบนี้เลยไหม?`)) {
+    document.getElementById('cust-taxid').focus();
+    return;
+  }
 
   showLoading(editingBillId ? 'กำลังบันทึกการแก้ไข...' : 'กำลังบันทึก...');
   try {
